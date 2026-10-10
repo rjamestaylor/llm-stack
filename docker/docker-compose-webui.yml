@@ -39,20 +39,20 @@ services:
     restart: "no"
 
   open-webui:
-    image: ghcr.io/open-webui/open-webui:ollama
+    image: ghcr.io/open-webui/open-webui:main
     container_name: open-webui
     environment:
       - OLLAMA_API_BASE_URL=http://host.docker.internal:11434/api
       - OLLAMA_BASE_URL=http://host.docker.internal:11434
-      - WEBUI_AUTH=false
-      - ENABLE_SIGNUP=false
-      - DEFAULT_USER_ROLE=admin
+      - WEBUI_AUTH=true
+      - ENABLE_SIGNUP=true
+      - DEFAULT_USER_ROLE=pending
+      - WEBUI_URL=https://webui.liability.engineering:8443
     ports:
       - "3000:8080"
     restart: always
     volumes:
       - open-webui-data:/app/backend/data
-      - ollama-data:/root/.ollama
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
       interval: 15s
@@ -62,4 +62,3 @@ services:
 
 volumes:
   open-webui-data:
-  ollama-data:
