@@ -38,7 +38,7 @@ The first model tagged `default` is used when no model is specified.
 
 ## Architecture
 
-- **Ollama** — native binary at `/usr/local/bin/ollama`, Metal acceleration on Apple Silicon, API at `http://localhost:11434`
+- **Ollama** — the macOS **app** at `/Applications/Ollama.app`; `/usr/local/bin/ollama` is a symlink into its bundle, and the app launches `ollama serve` itself. Metal acceleration on Apple Silicon, API at `http://localhost:11434`. Upgrade via the app's own updater or https://ollama.com/download — **not** `brew upgrade` (it is not a brew install). Because the app starts the server, env vars exported by `scripts/start-ollama.sh` do not reach it; check what the server actually got with `grep 'server config' ~/.ollama/logs/server.log`.
 - **MLX (mlx-lm)** — Apple Silicon-native inference, OpenAI-compatible API at `http://localhost:8080/v1`, faster than Ollama for large models on M-series Mac
 - **Open WebUI** — Docker container, connects to both Ollama and MLX backends at `http://localhost:3000`
 - **z-image** — Tongyi diffusion model at `~/models/z-image/z-image-model`, used via Python/diffusers (not Ollama)

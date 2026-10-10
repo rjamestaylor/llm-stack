@@ -1,9 +1,13 @@
 #!/bin/bash
 # DEPRECATED: This script predates the gollm CLI and uses outdated paths.
-# For Ollama updates: brew upgrade ollama
+# For Ollama updates: use Ollama.app's updater or https://ollama.com/download (not brew)
 # For WebUI updates: docker pull ghcr.io/open-webui/open-webui:main && gollm restart
 #
 # Update the LLM stack (native Ollama and GPU-enabled Docker WebUI)
+echo "DEPRECATED: This script predates the gollm CLI and uses outdated paths."
+echo "For Ollama updates: use Ollama.app's updater or https://ollama.com/download (not brew)"
+echo "For WebUI updates: docker pull ghcr.io/open-webui/open-webui:main && gollm restart"
+exit 0;
 
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 
