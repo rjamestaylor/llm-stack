@@ -16,7 +16,7 @@ sep() { echo -e "${D}───────────────────�
 
 # ── Header ────────────────────────────────────────────────────────────────────
 echo ""
-echo -e "${BOLD}LLM Stack${NC}  $(date '+%Y-%m-%d %H:%M')"
+echo -e "${BOLD}gollm${NC}  $(date '+%Y-%m-%d %H:%M')"
 sep
 
 # ── Ollama ────────────────────────────────────────────────────────────────────
@@ -120,7 +120,9 @@ if ! $SHORT; then
     echo -e "  gollm ${BOLD}stop${NC}   [webui|all]   stop services"
     echo -e "  gollm ${BOLD}mlx${NC}    start|stop     manage MLX server (:8080)"
     echo -e "  gollm ${BOLD}pull${NC}   <model>        pull a model into Ollama"
+    echo -e "  gollm ${BOLD}fetch${NC}  <hf-repo>      download model from HuggingFace"
     echo -e "  gollm ${BOLD}import${NC} <file.gguf>   import a local GGUF file"
+    echo -e "  gollm ${BOLD}evict${NC}  [model]        unload model(s) from VRAM"
     echo -e "  gollm ${BOLD}models${NC}               list Ollama models"
     echo -e "  gollm ${BOLD}help${NC}                 full command reference"
     sep

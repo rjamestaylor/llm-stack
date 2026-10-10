@@ -201,6 +201,46 @@ cmd_rm() {
     ok "Removed $1"
 }
 
+cmd_evict() {
+    ollama_running || die "Ollama is not running"
+
+    local target="${1:-}"
+
+    if [[ -n "$target" ]]; then
+        info "Evicting $target from VRAM…"
+        ollama stop "$target" && ok "Evicted $target" || die "Failed to evict $target"
+        return
+    fi
+
+    local loaded
+    loaded=$(ollama ps 2>/dev/null | tail -n +2 | awk '{print $1}')
+
+    if [[ -z "$loaded" ]]; then
+        warn "No models currently loaded in VRAM"
+        return
+    fi
+
+    info "Evicting all models from VRAM…"
+    while IFS= read -r model; do
+        ollama stop "$model" && ok "Evicted $model" || warn "Failed to evict $model"
+    done <<< "$loaded"
+}
+
+cmd_ollama() {
+    local action="${1:-}"
+    case "$action" in
+        log)
+            if [[ ! -f "$HOME/.ollama/ollama.log" ]]; then
+                die "Ollama log file not found at $HOME/.ollama/ollama.log"
+            fi
+            tail -f "$HOME/.ollama/ollama.log"
+            ;;
+        *)
+            die "Usage: gollm ollama log"
+            ;;
+    esac
+}
+
 cmd_webui() {
     local action="${1:-status}"
     case "$action" in
@@ -254,6 +294,116 @@ cmd_mlx() {
     esac
 }
 
+_quant_desc() {
+    case "$1" in
+        *Q2_K*)    echo "2-bit · very small, significant quality loss, minimal VRAM" ;;
+        *Q3_K_S*)  echo "3-bit small · compact, moderate quality loss" ;;
+        *Q3_K_M*)  echo "3-bit med · moderate quality loss" ;;
+        *Q3_K_L*)  echo "3-bit large · better quality, still lossy" ;;
+        *Q4_0*)    echo "4-bit legacy · small, some quality loss" ;;
+        *Q4_K_S*)  echo "4-bit small · good balance, suits <8GB VRAM" ;;
+        *Q4_K_M*)  echo "4-bit med · recommended default, great quality/size balance" ;;
+        *Q5_0*)    echo "5-bit legacy · higher quality, moderate size" ;;
+        *Q5_K_S*)  echo "5-bit small · high quality, larger footprint" ;;
+        *Q5_K_M*)  echo "5-bit med · near-lossless, suits 16GB+ VRAM" ;;
+        *Q6_K*)    echo "6-bit · near-lossless quality, large" ;;
+        *Q8_0*)    echo "8-bit · near-original quality, ~1GB/B of params" ;;
+        *IQ2*)     echo "2-bit importance-weighted · very small, experimental" ;;
+        *IQ3*)     echo "3-bit importance-weighted · small, experimental" ;;
+        *IQ4*)     echo "4-bit importance-weighted · good quality/size" ;;
+        *F16*|*f16*|*fp16*) echo "float16 · full precision, very large" ;;
+        *BF16*|*bf16*)      echo "bfloat16 · full precision, very large" ;;
+        *)         echo "" ;;
+    esac
+}
+
+_fetch_gguf() {
+    local repo="$1" filename="$2" hf_cli="$3"
+    local dest_dir="$HOME/models/gguf"
+    mkdir -p "$dest_dir"
+
+    info "Downloading $filename…"
+    "$hf_cli" download "$repo" "$filename" --local-dir "$dest_dir"
+    local dest="$dest_dir/$(basename "$filename")"
+    ok "Downloaded to $dest"
+
+    echo ""
+    read -rp "Import into Ollama now? [Y/n] " confirm
+    if [[ "${confirm:-Y}" =~ ^[Yy]$ ]]; then
+        cmd_import "$dest"
+    else
+        echo -e "  Import later: ${B}gollm import \"$dest\"${NC}"
+    fi
+}
+
+cmd_fetch() {
+    local repo="${1:-}"
+    [[ -z "$repo" ]] && die "Usage: gollm fetch <hf-repo> [filename]"
+
+    # Strip full HF URLs to owner/repo
+    repo="${repo#https://huggingface.co/}"
+
+    local HF_CLI="$REPO_DIR/.venv/bin/huggingface-cli"
+    local PYTHON="$REPO_DIR/.venv/bin/python3"
+    [[ ! -x "$HF_CLI" ]] && die "huggingface-cli not found — run: pip install huggingface_hub in .venv"
+
+    local specific_file="${2:-}"
+
+    # MLX repo: download entire repo to ~/models/mlx/
+    if echo "$repo" | grep -qi "mlx"; then
+        local name
+        name=$(basename "$repo" | tr '[:upper:]' '[:lower:]' | tr '_.' '-')
+        local dest="$HOME/models/mlx/$name"
+        info "Downloading MLX model $repo…"
+        "$HF_CLI" download "$repo" --local-dir "$dest"
+        ok "Downloaded to $dest"
+        echo -e "  Update ${B}mlx.conf${NC} to point MLX_MODEL to $dest, then: gollm mlx restart"
+        return
+    fi
+
+    # GGUF repo
+    if [[ -n "$specific_file" ]]; then
+        _fetch_gguf "$repo" "$specific_file" "$HF_CLI"
+        return
+    fi
+
+    info "Fetching file list for $repo…"
+    local files
+    files=$("$PYTHON" -c "
+from huggingface_hub import list_repo_files
+files = sorted(f for f in list_repo_files('$repo') if f.endswith('.gguf'))
+for f in files:
+    print(f)
+" 2>/dev/null)
+
+    if [[ -z "$files" ]]; then
+        die "No GGUF files found in $repo — is this an MLX or GGUF repo?"
+    fi
+
+    echo ""
+    echo -e "${BOLD}Available GGUF files in ${B}$repo${NC}${BOLD}:${NC}"
+    echo -e "${D}Sizes are approximate: ~1GB per billion params per bit (e.g. 7B Q4 ≈ 3.5GB)${NC}"
+    echo ""
+
+    local i=1
+    while IFS= read -r f; do
+        local desc
+        desc=$(_quant_desc "$f")
+        printf "  ${G}%2d${NC}  %-55s ${D}%s${NC}\n" "$i" "$(basename "$f")" "$desc"
+        i=$((i+1))
+    done <<< "$files"
+
+    echo ""
+    read -rp "Select file number (or q to quit): " choice
+    [[ "${choice:-q}" == "q" ]] && return 0
+
+    local selected
+    selected=$(echo "$files" | sed -n "${choice}p")
+    [[ -z "$selected" ]] && die "Invalid selection: $choice"
+
+    _fetch_gguf "$repo" "$selected" "$HF_CLI"
+}
+
 cmd_help() {
     echo ""
     echo -e "${BOLD}gollm — LLM Stack management${NC}"
@@ -267,10 +417,13 @@ cmd_help() {
     printf "  ${G}%-28s${NC} %s\n" "stop  [webui|all]"   "Stop services (default: Ollama)"
     printf "  ${G}%-28s${NC} %s\n" "restart"             "Restart Ollama (+ WebUI if running)"
     printf "  ${G}%-28s${NC} %s\n" "pull <model>"        "Pull a model from Ollama registry"
+    printf "  ${G}%-28s${NC} %s\n" "fetch <hf-repo> [f]" "Download model from HuggingFace"
     printf "  ${G}%-28s${NC} %s\n" "import <f.gguf> [n]" "Import a local GGUF into Ollama"
     printf "  ${G}%-28s${NC} %s\n" "models  (alias: ls)" "List local models"
     printf "  ${G}%-28s${NC} %s\n" "ps"                  "Show models loaded in VRAM"
+    printf "  ${G}%-28s${NC} %s\n" "evict [model]"       "Unload model(s) from VRAM"
     printf "  ${G}%-28s${NC} %s\n" "rm <model>"          "Remove a model from Ollama"
+    printf "  ${G}%-28s${NC} %s\n" "ollama log"            "Tail Ollama server logs"
     printf "  ${G}%-28s${NC} %s\n" "webui start|stop"    "Manage Open WebUI independently"
     printf "  ${G}%-28s${NC} %s\n" "mlx start|stop|status" "Manage MLX server (OpenAI API on :8080)"
     printf "  ${G}%-28s${NC} %s\n" "mlx log"             "Tail MLX server log"
@@ -290,13 +443,16 @@ shift 2>/dev/null || true
 
 case "$CMD" in
     status)             cmd_status "$@" ;;
+    ollama)              cmd_ollama "$@" ;;
     start)              cmd_start  "$@" ;;
     stop)               cmd_stop   "$@" ;;
     restart)            cmd_restart    ;;
     pull)               cmd_pull   "$@" ;;
+    fetch)              cmd_fetch  "$@" ;;
     import)             cmd_import "$@" ;;
     models|ls|list)     cmd_models     ;;
     ps)                 cmd_ps         ;;
+    evict)              cmd_evict  "$@" ;;
     rm|remove)          cmd_rm     "$@" ;;
     webui)              cmd_webui  "$@" ;;
     mlx)                cmd_mlx    "$@" ;;
