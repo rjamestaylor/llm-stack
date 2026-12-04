@@ -1,6 +1,8 @@
 #!/bin/bash
 # Pull recommended models for Ollama with Metal acceleration (FP16 variants)
 # Optimized for MacStudio Pro M2 Ultra
+echo "Deprecated."
+exit 0
 
 # shellcheck source=lib.sh
 source "$(dirname "$0")/lib.sh"

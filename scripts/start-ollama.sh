@@ -3,7 +3,8 @@
 
 # Check if Ollama is already installed
 if ! command -v ollama &> /dev/null; then
-    echo "Ollama is not installed. Please install it with: brew install ollama"
+    echo "Ollama is not installed. Install the macOS app from https://ollama.com/download"
+    echo "(/usr/local/bin/ollama is a symlink into /Applications/Ollama.app — not a brew install.)"
     echo "Then run this script again."
     exit 1
 fi
@@ -17,8 +18,11 @@ fi
 mkdir -p "$OLLAMA_DATA_DIR"
 
 # Environment variables for Metal optimization
-# 128k context window recommended for large models (gpt-oss:120b, qwen3.5:122b)
-export OLLAMA_CONTEXT_LENGTH=$((128 * 1024))
+# Deliberately NOT setting OLLAMA_CONTEXT_LENGTH: since 0.40 the server sizes the
+# default context from available VRAM ("vram-based default context" in the server
+# log). On this 128GB M2 Ultra it reports 107.5 GiB and picks 262144. Pinning the
+# old 131072 here would halve that. Set it only to cap context below the
+# VRAM-derived default, e.g. to limit KV-cache memory.
 export OLLAMA_HOST=0.0.0.0:11434  # Make accessible from Docker
 export OLLAMA_MODELS="$OLLAMA_DATA_DIR/models"
 export METAL_DEVICE_WRAPPER_ENABLED=1  # Enable Metal acceleration

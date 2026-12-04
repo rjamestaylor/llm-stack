@@ -16,7 +16,7 @@ sep() { echo -e "${D}───────────────────�
 
 # ── Header ────────────────────────────────────────────────────────────────────
 echo ""
-echo -e "${BOLD}LLM Stack${NC}  $(date '+%Y-%m-%d %H:%M')"
+echo -e "${BOLD}gollm${NC}  $(date '+%Y-%m-%d %H:%M')"
 sep
 
 # ── Ollama ────────────────────────────────────────────────────────────────────
@@ -74,6 +74,20 @@ else
     fi
 fi
 
+# Image freshness (registry lookup cached for 12h) and auto-update schedule
+if docker info > /dev/null 2>&1; then
+    LOCAL_DIGEST=$(webui_local_digest)
+    REMOTE_DIGEST=$(webui_remote_digest)
+    [[ -f "$WEBUI_SCHEDULE_PLIST" ]] && AUTO="auto-update: Sundays 04:00" || AUTO="auto-update off"
+    if [[ -n "$LOCAL_DIGEST" && -n "$REMOTE_DIGEST" && "$LOCAL_DIGEST" != "$REMOTE_DIGEST" ]]; then
+        echo -e "  ${Y}↑${NC} update available  ${D}run: gollm webui update · $AUTO${NC}"
+    elif [[ -n "$REMOTE_DIGEST" ]]; then
+        echo -e "  ${D}image up to date · $AUTO${NC}"
+    else
+        echo -e "  ${D}registry unreachable · $AUTO${NC}"
+    fi
+fi
+
 sep
 
 # ── MLX Server ────────────────────────────────────────────────────────────────
@@ -120,7 +134,9 @@ if ! $SHORT; then
     echo -e "  gollm ${BOLD}stop${NC}   [webui|all]   stop services"
     echo -e "  gollm ${BOLD}mlx${NC}    start|stop     manage MLX server (:8080)"
     echo -e "  gollm ${BOLD}pull${NC}   <model>        pull a model into Ollama"
+    echo -e "  gollm ${BOLD}fetch${NC}  <hf-repo>      download model from HuggingFace"
     echo -e "  gollm ${BOLD}import${NC} <file.gguf>   import a local GGUF file"
+    echo -e "  gollm ${BOLD}evict${NC}  [model]        unload model(s) from VRAM"
     echo -e "  gollm ${BOLD}models${NC}               list Ollama models"
     echo -e "  gollm ${BOLD}help${NC}                 full command reference"
     sep
