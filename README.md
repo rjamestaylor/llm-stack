@@ -40,6 +40,10 @@ ln -sf ~/projects/llm-stack/gollm /usr/local/bin/gollm
 | `gollm rm <model>` | Remove a model |
 | `gollm mlx start\|stop\|restart\|status\|log` | Manage MLX server |
 | `gollm webui start\|stop` | Manage Open WebUI independently |
+| `gollm webui update` | Update Open WebUI: back up data, pull, recreate, health-check, auto-rollback on failure |
+| `gollm webui check` | Compare the local WebUI image with the registry |
+| `gollm webui rollback` | Restore the previous WebUI image and the last backup |
+| `gollm webui schedule on\|off\|status` | Weekly unattended WebUI update (launchd, Sundays 04:00) |
 | `gollm help` | Full command reference |
 
 ## Architecture

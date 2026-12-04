@@ -27,6 +27,10 @@ ln -sf ~/projects/llm-stack/gollm /usr/local/bin/gollm
 | `gollm rm <model>` | Remove a model |
 | `gollm mlx start\|stop\|restart\|status\|log` | Manage MLX inference server |
 | `gollm webui start\|stop` | Manage Open WebUI independently |
+| `gollm webui update` | Update Open WebUI: back up data, pull, recreate, health-check, auto-rollback on failure |
+| `gollm webui check` | Compare the local WebUI image with the registry |
+| `gollm webui rollback` | Restore the previous WebUI image and the last backup |
+| `gollm webui schedule on\|off\|status` | Weekly unattended WebUI update (launchd, Sundays 04:00) |
 | `gollm help` | Full command reference |
 
 ## Model Configuration
@@ -40,7 +44,7 @@ The first model tagged `default` is used when no model is specified.
 
 - **Ollama** — the macOS **app** at `/Applications/Ollama.app`; `/usr/local/bin/ollama` is a symlink into its bundle, and the app launches `ollama serve` itself. Metal acceleration on Apple Silicon, API at `http://localhost:11434`. Upgrade via the app's own updater or https://ollama.com/download — **not** `brew upgrade` (it is not a brew install). Because the app starts the server, env vars exported by `scripts/start-ollama.sh` do not reach it; check what the server actually got with `grep 'server config' ~/.ollama/logs/server.log`.
 - **MLX (mlx-lm)** — Apple Silicon-native inference, OpenAI-compatible API at `http://localhost:8080/v1`, faster than Ollama for large models on M-series Mac
-- **Open WebUI** — Docker container, connects to both Ollama and MLX backends at `http://localhost:3000`
+- **Open WebUI** — Docker container, connects to both Ollama and MLX backends at `http://localhost:3000`. Updated with `gollm webui update`: backups (data volume minus `cache/`) go to `~/.open-webui-backups/` (last 4 kept), the outgoing image is kept as `open-webui:previous` for rollback, and the weekly launchd job (`com.robot.gollm.webui-update`) logs to `~/Library/Logs/gollm-webui-update.log`. Open WebUI migrates its DB on startup, so rolling back the image alone is not enough — always restore the matching backup (`gollm webui rollback` does both).
 - **z-image** — Tongyi diffusion model at `~/models/z-image/z-image-model`, used via Python/diffusers (not Ollama)
 
 ## Script Reference
@@ -55,6 +59,7 @@ Only reach into `scripts/` directly when developing or debugging individual comp
 | `scripts/stop-ollama.sh` | Gracefully stop Ollama |
 | `scripts/start-webui.sh` | Start Open WebUI Docker container |
 | `scripts/stop-webui.sh` | Stop Open WebUI |
+| `scripts/update-webui.sh` | WebUI update/check/rollback/schedule (called by `gollm webui …`) |
 | `scripts/start-mlx.sh` | Start MLX server (called by `gollm mlx start`) |
 | `scripts/stop-mlx.sh` | Stop MLX server (called by `gollm mlx stop`) |
 | `scripts/pull-models-fp16.sh` | Pull a curated set of Ollama models in bulk |

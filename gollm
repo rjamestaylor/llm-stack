@@ -14,6 +14,7 @@
 #   gollm ps                   Show models currently loaded in memory
 #   gollm rm <model>           Remove a model from Ollama
 #   gollm webui start|stop     Manage Open WebUI independently
+#   gollm webui update|check|rollback|schedule on|off  Keep Open WebUI current
 #   gollm mlx start|stop|restart|status [model]  Manage MLX server
 #   llm help                 This help
 
@@ -49,6 +50,41 @@ default_model() {
       | head -1 \
       | awk -F'|' '{print $1}' \
       | xargs
+}
+
+# Model names models.conf expects Ollama to hold. Entries tagged `mlx` or
+# `image` are managed elsewhere (mlx.conf, diffusers) and are skipped — without
+# that filter, sync would try to `ollama pull` a local MLX directory.
+conf_ollama_models() {
+    grep -v '^[[:space:]]*#' "$MODELS_CONF" 2>/dev/null | awk -F'|' '
+        /\|/ {
+            name = $1; tags = $3
+            gsub(/^[ \t]+|[ \t]+$/, "", name)
+            if (tags ~ /mlx/ || tags ~ /image/) next
+            if (name != "") print name
+        }'
+}
+
+# conf_field <model-name> <desc|tags>
+conf_field() {
+    grep -v '^[[:space:]]*#' "$MODELS_CONF" 2>/dev/null | awk -F'|' -v want="$1" -v which="$2" '
+        /\|/ {
+            name = $1; gsub(/^[ \t]+|[ \t]+$/, "", name)
+            if (name == want) {
+                v = (which == "desc" ? $2 : $3)
+                gsub(/^[ \t]+|[ \t]+$/, "", v)
+                print v; exit
+            }
+        }'
+}
+
+installed_models() {
+    ollama list 2>/dev/null | tail -n +2 | awk 'NF {print $1}'
+}
+
+# installed_size <model-name> — "19 GB" style, from ollama list
+installed_size() {
+    ollama list 2>/dev/null | awk -v want="$1" 'NF && $1 == want {print $3" "$4; exit}'
 }
 
 # ── Commands ──────────────────────────────────────────────────────────────────
@@ -134,6 +170,12 @@ cmd_pull() {
     info "Pulling $1…"
     ollama pull "$1"
     ok "Pulled $1"
+    # models.conf is the manifest; a pull that is not recorded there is drift.
+    if ! conf_ollama_models | grep -qx "$1"; then
+        warn "$1 is not in models.conf — add a line so gollm manages it:"
+        echo -e "  ${D}$1 | <description> | <tags>${NC}"
+        echo -e "  ${D}$MODELS_CONF${NC}"
+    fi
 }
 
 cmd_import() {
@@ -156,7 +198,7 @@ cmd_import() {
     modelfile=$(mktemp /tmp/llm-import-XXXXXX.Modelfile)
     echo "FROM $gguf" > "$modelfile"
 
-    info "Importing $gguf as $name…"
+    info "Importing $gguf as ${name}…"
     ollama create "$name" -f "$modelfile"
     rm -f "$modelfile"
 
@@ -168,24 +210,108 @@ cmd_import() {
 
 cmd_models() {
     if ! ollama_running; then
-        warn "Ollama is not running — showing registry from models.conf only"
+        warn "Ollama is not running — showing the manifest from models.conf only"
         echo ""
         echo -e "${BOLD}Configured models (models.conf):${NC}"
         grep -v '^\s*#' "$MODELS_CONF" 2>/dev/null | grep -v '^\s*$' | while IFS='|' read -r name desc tags; do
-            printf "  %-30s %s\n" "$(echo "$name" | xargs)" "$(echo "$desc" | xargs)"
+            printf "  %-32s %s\n" "$(echo "$name" | xargs)" "$(echo "$desc" | xargs)"
         done
         return
     fi
 
-    echo -e "${BOLD}Local Ollama models:${NC}"
-    ollama list
-    echo ""
+    local inst conf m tags desc mark missing other
+    inst="$(installed_models)"
+    conf="$(conf_ollama_models)"
 
-    # Show what's in memory
+    echo -e "${BOLD}Ollama models${NC}  ${D}(✓ tracked in models.conf, ? untracked)${NC}"
+    printf "  %-1s %-20s %9s  %-20s %s\n" "" "NAME" "SIZE" "TAGS" "DESCRIPTION"
+    while IFS= read -r m; do
+        [[ -z "$m" ]] && continue
+        if printf '%s\n' "$conf" | grep -qx "$m"; then
+            mark="✓"; tags="$(conf_field "$m" tags)"; desc="$(conf_field "$m" desc)"
+        else
+            mark="?"; tags="untracked"; desc="not in models.conf"
+        fi
+        printf "  %-1s %-20s %9s  %-20s %s\n" "$mark" "$m" "$(installed_size "$m")" "${tags:--}" "$desc"
+    done <<< "$inst"
+
+    missing=0
+    while IFS= read -r m; do
+        [[ -z "$m" ]] && continue
+        printf '%s\n' "$inst" | grep -qx "$m" && continue
+        if [[ $missing -eq 0 ]]; then
+            echo ""; echo -e "${BOLD}In models.conf but not installed:${NC}"; missing=1
+        fi
+        printf "  ✗ %-20s %s\n" "$m" "$(conf_field "$m" desc)"
+    done <<< "$conf"
+    [[ $missing -eq 1 ]] && echo -e "  ${D}install with: gollm sync --pull${NC}"
+
+    other="$(grep -v '^[[:space:]]*#' "$MODELS_CONF" 2>/dev/null | awk -F'|' '
+        /\|/ { if ($3 ~ /mlx/ || $3 ~ /image/) { n=$1; gsub(/^[ \t]+|[ \t]+$/,"",n); print n } }')"
+    if [[ -n "$other" ]]; then
+        echo ""
+        echo -e "${BOLD}Managed outside Ollama:${NC}"
+        while IFS= read -r m; do
+            [[ -n "$m" ]] && printf "  · %-32s %s\n" "$m" "$(conf_field "$m" desc)"
+        done <<< "$other"
+    fi
+
     PS=$(ollama ps 2>/dev/null | tail -n +2)
     if [[ -n "$PS" ]]; then
-        echo -e "${BOLD}Loaded in memory:${NC}"
+        echo ""
+        echo -e "${BOLD}Loaded in VRAM:${NC}"
         echo "$PS"
+    fi
+}
+
+# Reconcile Ollama against models.conf, which is the manifest. Pulls on request;
+# never deletes — removing a model stays an explicit `gollm rm`.
+cmd_sync() {
+    local do_pull=0
+    case "${1:-}" in
+        --pull)  do_pull=1 ;;
+        "")      ;;
+        *)       die "Usage: gollm sync [--pull]" ;;
+    esac
+
+    ollama_running || die "Ollama is not running — start it with: gollm start"
+
+    local conf inst missing extra m
+    conf="$(conf_ollama_models | sort)"
+    inst="$(installed_models | sort)"
+    missing="$(comm -23 <(printf '%s\n' "$conf") <(printf '%s\n' "$inst") | awk 'NF')"
+    extra="$(comm -13 <(printf '%s\n' "$conf") <(printf '%s\n' "$inst") | awk 'NF')"
+
+    if [[ -z "$missing" && -z "$extra" ]]; then
+        ok "In sync — Ollama matches models.conf"
+        return
+    fi
+
+    if [[ -n "$missing" ]]; then
+        echo -e "${BOLD}In models.conf, not installed:${NC}"
+        while IFS= read -r m; do
+            [[ -n "$m" ]] && printf "  ✗ %-24s %s\n" "$m" "$(conf_field "$m" desc)"
+        done <<< "$missing"
+        if [[ $do_pull -eq 1 ]]; then
+            echo ""
+            while IFS= read -r m; do
+                [[ -z "$m" ]] && continue
+                info "Pulling $m…"
+                if ollama pull "$m"; then ok "Pulled $m"; else warn "Failed to pull $m"; fi
+            done <<< "$missing"
+        else
+            echo -e "  ${D}pull them with: gollm sync --pull${NC}"
+        fi
+        echo ""
+    fi
+
+    if [[ -n "$extra" ]]; then
+        echo -e "${BOLD}Installed, not in models.conf:${NC}"
+        while IFS= read -r m; do
+            [[ -n "$m" ]] && printf "  ? %-24s %s\n" "$m" "$(installed_size "$m")"
+        done <<< "$extra"
+        echo -e "  ${D}add a line to models.conf, or remove with: gollm rm <model>${NC}"
+        echo -e "  ${D}sync never deletes — that is always an explicit gollm rm${NC}"
     fi
 }
 
@@ -199,6 +325,11 @@ cmd_rm() {
     info "Removing $1…"
     ollama rm "$1"
     ok "Removed $1"
+    if conf_ollama_models | grep -qx "$1"; then
+        warn "$1 is still listed in models.conf — remove that line, or the next"
+        echo -e "  ${D}gollm sync --pull will reinstall it${NC}"
+        echo -e "  ${D}$MODELS_CONF${NC}"
+    fi
 }
 
 cmd_evict() {
@@ -243,6 +374,7 @@ cmd_ollama() {
 
 cmd_webui() {
     local action="${1:-status}"
+    shift 2>/dev/null || true
     case "$action" in
         start)  cmd_start webui ;;
         stop)   cmd_stop webui ;;
@@ -253,7 +385,10 @@ cmd_webui() {
                 warn "Open WebUI is not running"
             fi
             ;;
-        *)  die "Usage: gollm webui start|stop|status" ;;
+        update|check|rollback|schedule)
+            bash "$SCRIPTS/update-webui.sh" "$action" "$@"
+            ;;
+        *)  die "Usage: gollm webui start|stop|status|update|check|rollback|schedule" ;;
     esac
 }
 
@@ -322,7 +457,7 @@ _fetch_gguf() {
     local dest_dir="$HOME/models/gguf"
     mkdir -p "$dest_dir"
 
-    info "Downloading $filename…"
+    info "Downloading ${filename}…"
     "$hf_cli" download "$repo" "$filename" --local-dir "$dest_dir"
     local dest="$dest_dir/$(basename "$filename")"
     ok "Downloaded to $dest"
@@ -354,7 +489,7 @@ cmd_fetch() {
         local name
         name=$(basename "$repo" | tr '[:upper:]' '[:lower:]' | tr '_.' '-')
         local dest="$HOME/models/mlx/$name"
-        info "Downloading MLX model $repo…"
+        info "Downloading MLX model ${repo}…"
         "$HF_CLI" download "$repo" --local-dir "$dest"
         ok "Downloaded to $dest"
         echo -e "  Update ${B}mlx.conf${NC} to point MLX_MODEL to $dest, then: gollm mlx restart"
@@ -367,7 +502,7 @@ cmd_fetch() {
         return
     fi
 
-    info "Fetching file list for $repo…"
+    info "Fetching file list for ${repo}…"
     local files
     files=$("$PYTHON" -c "
 from huggingface_hub import list_repo_files
@@ -419,12 +554,16 @@ cmd_help() {
     printf "  ${G}%-28s${NC} %s\n" "pull <model>"        "Pull a model from Ollama registry"
     printf "  ${G}%-28s${NC} %s\n" "fetch <hf-repo> [f]" "Download model from HuggingFace"
     printf "  ${G}%-28s${NC} %s\n" "import <f.gguf> [n]" "Import a local GGUF into Ollama"
-    printf "  ${G}%-28s${NC} %s\n" "models  (alias: ls)" "List local models"
+    printf "  ${G}%-28s${NC} %s\n" "models  (alias: ls)" "List models, annotated from models.conf"
+    printf "  ${G}%-28s${NC} %s\n" "sync [--pull]"       "Reconcile Ollama against models.conf"
     printf "  ${G}%-28s${NC} %s\n" "ps"                  "Show models loaded in VRAM"
     printf "  ${G}%-28s${NC} %s\n" "evict [model]"       "Unload model(s) from VRAM"
     printf "  ${G}%-28s${NC} %s\n" "rm <model>"          "Remove a model from Ollama"
     printf "  ${G}%-28s${NC} %s\n" "ollama log"            "Tail Ollama server logs"
     printf "  ${G}%-28s${NC} %s\n" "webui start|stop"    "Manage Open WebUI independently"
+    printf "  ${G}%-28s${NC} %s\n" "webui update|check"  "Update WebUI (backup, health check, auto-rollback)"
+    printf "  ${G}%-28s${NC} %s\n" "webui rollback"      "Restore previous WebUI image + last backup"
+    printf "  ${G}%-28s${NC} %s\n" "webui schedule on|off" "Weekly unattended WebUI update (launchd)"
     printf "  ${G}%-28s${NC} %s\n" "mlx start|stop|status" "Manage MLX server (OpenAI API on :8080)"
     printf "  ${G}%-28s${NC} %s\n" "mlx log"             "Tail MLX server log"
     printf "  ${G}%-28s${NC} %s\n" "help"                "This message"
@@ -451,6 +590,7 @@ case "$CMD" in
     fetch)              cmd_fetch  "$@" ;;
     import)             cmd_import "$@" ;;
     models|ls|list)     cmd_models     ;;
+    sync)               cmd_sync   "$@" ;;
     ps)                 cmd_ps         ;;
     evict)              cmd_evict  "$@" ;;
     rm|remove)          cmd_rm     "$@" ;;

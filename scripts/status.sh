@@ -74,6 +74,20 @@ else
     fi
 fi
 
+# Image freshness (registry lookup cached for 12h) and auto-update schedule
+if docker info > /dev/null 2>&1; then
+    LOCAL_DIGEST=$(webui_local_digest)
+    REMOTE_DIGEST=$(webui_remote_digest)
+    [[ -f "$WEBUI_SCHEDULE_PLIST" ]] && AUTO="auto-update: Sundays 04:00" || AUTO="auto-update off"
+    if [[ -n "$LOCAL_DIGEST" && -n "$REMOTE_DIGEST" && "$LOCAL_DIGEST" != "$REMOTE_DIGEST" ]]; then
+        echo -e "  ${Y}↑${NC} update available  ${D}run: gollm webui update · $AUTO${NC}"
+    elif [[ -n "$REMOTE_DIGEST" ]]; then
+        echo -e "  ${D}image up to date · $AUTO${NC}"
+    else
+        echo -e "  ${D}registry unreachable · $AUTO${NC}"
+    fi
+fi
+
 sep
 
 # ── MLX Server ────────────────────────────────────────────────────────────────
